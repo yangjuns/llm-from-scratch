@@ -1,5 +1,7 @@
 """Evaluate the GSM8K prompting baselines with OLMo-2-0425-1B."""
 
+from __future__ import annotations
+
 import argparse
 import json
 import logging
