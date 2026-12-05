@@ -82,6 +82,8 @@ def classify_rewards(rewards: dict[str, float]) -> str:
 
 
 def summarize_rows(rows: list[dict], review_count: int = 10) -> dict:
+    if not 0 <= review_count <= 10:
+        raise ValueError("review_count must be between 0 and 10.")
     counts = Counter(row["category"] for row in rows)
     review_candidates = {
         category: [
@@ -94,7 +96,7 @@ def summarize_rows(rows: list[dict], review_count: int = 10) -> dict:
             for row in rows
             if row["category"] == category
         ][:review_count]
-        for category in ("format_only", "neither")
+        for category in CATEGORIES
     }
     return {
         "total": len(rows),
@@ -224,8 +226,8 @@ def parse_args() -> argparse.Namespace:
     args = parser.parse_args()
     if args.limit is not None and args.limit <= 0:
         parser.error("--limit must be positive.")
-    if args.review_count < 0:
-        parser.error("--review-count cannot be negative.")
+    if not 0 <= args.review_count <= 10:
+        parser.error("--review-count must be between 0 and 10.")
     if args.batch_size <= 0:
         parser.error("--batch-size must be positive.")
     if args.max_tokens <= 0:

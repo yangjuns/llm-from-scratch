@@ -94,6 +94,33 @@ def test_summarize_rows_counts_categories_and_limits_review_candidates():
     assert [row["example_index"] for row in summary["review_candidates"]["neither"]] == [3]
 
 
+def test_summarize_rows_includes_up_to_ten_examples_from_each_category():
+    rows = [
+        {
+            "example_index": index,
+            "question": f"Question {index}",
+            "ground_truth": "42",
+            "response": "Answer",
+            "category": category,
+        }
+        for category in ("correct_format_and_answer", "format_only", "neither")
+        for index in range(1, 12)
+    ]
+
+    summary = summarize_rows(rows)
+
+    assert summary["total"] == 33
+    for category in ("correct_format_and_answer", "format_only", "neither"):
+        assert summary["category_counts"][category] == 11
+        assert [row["example_index"] for row in summary["review_candidates"][category]] == list(range(1, 11))
+
+
+@pytest.mark.parametrize("review_count", [-1, 11])
+def test_summarize_rows_rejects_review_counts_outside_allowed_range(review_count):
+    with pytest.raises(ValueError, match="between 0 and 10"):
+        summarize_rows([], review_count)
+
+
 def test_evaluate_prompt_pairs_generated_responses_with_examples():
     class FakeServer:
         def generate_completions(self, prompts, sampling_params, batch_size):
