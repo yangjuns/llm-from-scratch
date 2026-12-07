@@ -1,3 +1,5 @@
+from types import SimpleNamespace
+
 import pytest
 import torch
 
@@ -96,6 +98,53 @@ def test_get_response_log_probs(numpy_snapshot, model, input_ids, labels):
         return_token_entropy=True,
     )
     numpy_snapshot.assert_match(output)
+
+
+def test_get_response_log_probs_selects_labels_and_preserves_gradients():
+    class FixedLogitsModel(torch.nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.logits = torch.nn.Parameter(torch.tensor([[[0.0, 0.0], [0.0, 1000.0]]]))
+
+        def forward(self, input_ids):
+            return SimpleNamespace(logits=self.logits)
+
+    model = FixedLogitsModel()
+    output = get_response_log_probs(
+        model=model,
+        input_ids=torch.tensor([[0, 1]]),
+        labels=torch.tensor([[1, 0]]),
+        return_token_entropy=True,
+    )
+
+    torch.testing.assert_close(output["log_probs"], torch.tensor([[-torch.log(torch.tensor(2.0)), -1000.0]]))
+    torch.testing.assert_close(output["token_entropy"], torch.tensor([[torch.log(torch.tensor(2.0)), 0.0]]))
+    output["log_probs"].sum().backward()
+    assert model.logits.grad is not None
+    assert torch.isfinite(model.logits.grad).all()
+    assert model.logits.grad.abs().sum() > 0
+
+
+def test_get_response_log_probs_entropy_is_optional(model, input_ids, labels):
+    with torch.no_grad():
+        output = get_response_log_probs(model, input_ids, labels, return_token_entropy=False)
+
+    assert set(output) == {"log_probs"}
+    assert output["log_probs"].shape == labels.shape
+    assert not output["log_probs"].requires_grad
+
+
+def test_get_response_log_probs_entropy_handles_masked_tokens():
+    class MaskedLogitsModel(torch.nn.Module):
+        def forward(self, input_ids):
+            return SimpleNamespace(logits=torch.tensor([[[0.0, -torch.inf]]]))
+
+    output = get_response_log_probs(
+        MaskedLogitsModel(), torch.tensor([[0]]), torch.tensor([[0]]), return_token_entropy=True
+    )
+
+    torch.testing.assert_close(output["log_probs"], torch.zeros(1, 1))
+    torch.testing.assert_close(output["token_entropy"], torch.zeros(1, 1))
 
 
 def test_compute_rollout_rewards(numpy_snapshot, reward_fn, rollout_responses, repeated_ground_truths):
