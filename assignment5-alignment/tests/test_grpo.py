@@ -1,3 +1,4 @@
+from copy import deepcopy
 from types import SimpleNamespace
 
 import pytest
@@ -457,6 +458,97 @@ def test_grpo_train_step_standard_on_policy(numpy_snapshot, tiny_train_model, to
         atol=1e-6,
     )
     assert all(param.grad is None for param in tiny_train_model.parameters())
+
+
+@pytest.mark.parametrize("max_grad_norm", [None, 0.01])
+def test_grpo_train_step_uneven_microbatches(tiny_train_model, tokenizer, max_grad_norm):
+    prompts, responses, ground_truths, _ = _train_step_inputs(tokenizer)
+    prompts += prompts[:2]
+    responses += responses[:2]
+    ground_truths += ground_truths[:2]
+    full_model = deepcopy(tiny_train_model)
+    initial_parameters = [param.detach().clone() for param in tiny_train_model.parameters()]
+
+    tokenized = tokenize_prompt_and_output(prompts, responses, tokenizer)
+    with torch.no_grad():
+        entropy = get_response_log_probs(
+            full_model, tokenized["input_ids"], tokenized["labels"], return_token_entropy=True
+        )["token_entropy"]
+        expected_entropy = entropy[tokenized["response_mask"]].mean()
+
+    def run_step(model, steps):
+        return grpo_train_step(
+            model=model,
+            tokenizer=tokenizer,
+            optimizer=_train_step_optimizer(model),
+            gradient_accumulation_steps=steps,
+            max_grad_norm=max_grad_norm,
+            reward_fn=_train_step_reward_fn,
+            repeated_prompts=prompts,
+            rollout_responses=responses,
+            repeated_ground_truths=ground_truths,
+            group_size=2,
+        )
+
+    full_loss, full_metadata = run_step(full_model, 1)
+    accumulated_loss, metadata = run_step(tiny_train_model, 4)
+
+    torch.testing.assert_close(accumulated_loss, full_loss, atol=1e-6, rtol=1e-4)
+    torch.testing.assert_close(metadata["gradient_norm"], full_metadata["gradient_norm"], atol=1e-6, rtol=1e-4)
+    torch.testing.assert_close(metadata["token_entropy"], expected_entropy, atol=1e-6, rtol=1e-4)
+    torch.testing.assert_close(metadata["loss"], accumulated_loss)
+    assert metadata["mean_reward"] == pytest.approx(2.5 / 6)
+    assert metadata["mean_format_reward"] == pytest.approx(0.5)
+    assert all(param.grad is None for param in tiny_train_model.parameters())
+    for actual, expected in zip(tiny_train_model.parameters(), full_model.parameters()):
+        torch.testing.assert_close(actual, expected, atol=1e-6, rtol=1e-4)
+
+    if max_grad_norm is not None:
+        assert metadata["gradient_norm"] > max_grad_norm
+        update_norm = torch.linalg.vector_norm(
+            torch.stack([
+                torch.linalg.vector_norm(param.detach() - initial)
+                for param, initial in zip(tiny_train_model.parameters(), initial_parameters)
+            ])
+        )
+        assert update_norm == pytest.approx(1e-3 * max_grad_norm, rel=1e-3)
+
+
+@pytest.mark.parametrize(
+    ("overrides", "error"),
+    [
+        ({"gradient_accumulation_steps": 0}, ValueError),
+        ({"gradient_accumulation_steps": 5}, ValueError),
+        ({"max_grad_norm": -1.0}, ValueError),
+        ({"repeated_prompts": []}, ValueError),
+        ({"rollout_responses": ["", "test", "a test", "another test"]}, ValueError),
+        ({"baseline": "none"}, NotImplementedError),
+        ({"advantage_normalizer": "none"}, NotImplementedError),
+        ({"importance_reweighting_method": "grpo"}, NotImplementedError),
+        ({"loss_normalization": "constant"}, NotImplementedError),
+    ],
+)
+def test_grpo_train_step_rejects_invalid_or_unsupported_inputs(tiny_train_model, tokenizer, overrides, error):
+    prompts, responses, ground_truths, _ = _train_step_inputs(tokenizer)
+    kwargs = {
+        "model": tiny_train_model,
+        "tokenizer": tokenizer,
+        "optimizer": _train_step_optimizer(tiny_train_model),
+        "gradient_accumulation_steps": 2,
+        "max_grad_norm": 1.0,
+        "reward_fn": _train_step_reward_fn,
+        "repeated_prompts": prompts,
+        "rollout_responses": responses,
+        "repeated_ground_truths": ground_truths,
+        "group_size": 2,
+    }
+    kwargs.update(overrides)
+    if responses != kwargs["rollout_responses"]:
+        kwargs["reward_fn"] = lambda response, ground_truth: {
+            "reward": 0.0, "format_reward": 0.0, "answer_reward": 0.0
+        }
+    with pytest.raises(error):
+        grpo_train_step(**kwargs)
 
 
 @pytest.mark.parametrize(
