@@ -202,6 +202,42 @@ def test_compute_group_normalized_rewards_grpo(numpy_snapshot, advantage_eps):
     )
 
 
+def test_compute_group_normalized_rewards_grpo_constant_and_mixed_groups():
+    rewards = torch.tensor([2.0, 2.0, 2.0, 1.0, 2.0, 3.0])
+    advantages, metadata = compute_group_normalized_rewards(
+        rewards, group_size=3, advantage_eps=0.1
+    )
+
+    torch.testing.assert_close(
+        advantages, torch.tensor([0.0, 0.0, 0.0, -1 / 1.1, 0.0, 1 / 1.1])
+    )
+    assert metadata["mean_reward"] == pytest.approx(2.0)
+    assert metadata["mean_group_std"] == pytest.approx(0.5)
+
+
+@pytest.mark.parametrize(
+    ("rewards", "group_size", "epsilon"),
+    [
+        (torch.tensor([]), 2, 1e-6),
+        (torch.tensor([[1.0, 2.0]]), 2, 1e-6),
+        (torch.tensor([1, 2]), 2, 1e-6),
+        (torch.tensor([1.0, 2.0]), 1, 1e-6),
+        (torch.tensor([1.0, 2.0, 3.0]), 2, 1e-6),
+        (torch.tensor([1.0, 2.0]), 2, 0.0),
+    ],
+)
+def test_compute_group_normalized_rewards_grpo_rejects_invalid_input(rewards, group_size, epsilon):
+    with pytest.raises(ValueError):
+        compute_group_normalized_rewards(rewards, group_size, advantage_eps=epsilon)
+
+
+def test_compute_group_normalized_rewards_grpo_rejects_unsupported_variants():
+    with pytest.raises(NotImplementedError):
+        compute_group_normalized_rewards(torch.tensor([1.0, 0.0]), 2, baseline="none")
+    with pytest.raises(NotImplementedError):
+        compute_group_normalized_rewards(torch.tensor([1.0, 0.0]), 2, advantage_normalizer="none")
+
+
 def test_compute_group_normalized_rewards_drgrpo(numpy_snapshot):
     advantages, _ = compute_group_normalized_rewards(
         raw_rewards=torch.tensor([1.0, 0.0, 0.0, 1.0]),
