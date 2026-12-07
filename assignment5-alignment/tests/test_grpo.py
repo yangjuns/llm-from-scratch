@@ -281,6 +281,33 @@ def test_compute_policy_gradient_loss_on_policy(numpy_snapshot, raw_rewards_or_a
     numpy_snapshot.assert_match(loss)
 
 
+@pytest.mark.parametrize("column_vector", [False, True])
+def test_compute_policy_gradient_loss_on_policy_broadcasts_per_sequence_and_preserves_gradients(column_vector):
+    log_probs = torch.tensor([[-1.0, -2.0], [-3.0, -4.0]], requires_grad=True)
+    advantages = torch.tensor([2.0, -1.0])
+    if column_vector:
+        advantages = advantages.unsqueeze(-1)
+
+    loss, metadata = compute_policy_gradient_loss(advantages, log_probs)
+
+    torch.testing.assert_close(loss, torch.tensor([[2.0, 4.0], [-3.0, -4.0]]))
+    assert metadata == {}
+    loss.sum().backward()
+    torch.testing.assert_close(log_probs.grad, torch.tensor([[-2.0, -2.0], [1.0, 1.0]]))
+
+
+def test_compute_policy_gradient_loss_on_policy_rejects_mismatched_shapes():
+    with pytest.raises(ValueError, match="raw_rewards_or_advantages"):
+        compute_policy_gradient_loss(torch.ones(3), torch.ones(2, 3))
+    with pytest.raises(ValueError, match="policy_log_probs"):
+        compute_policy_gradient_loss(torch.ones(2), torch.ones(2))
+
+
+def test_compute_policy_gradient_loss_on_policy_rejects_off_policy_methods():
+    with pytest.raises(NotImplementedError):
+        compute_policy_gradient_loss(torch.ones(2), torch.ones(2, 3), importance_reweighting_method="grpo")
+
+
 def test_compute_policy_gradient_loss_off_policy(
     numpy_snapshot,
     raw_rewards_or_advantages,
