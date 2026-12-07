@@ -157,6 +157,34 @@ def test_compute_rollout_rewards(numpy_snapshot, reward_fn, rollout_responses, r
     numpy_snapshot.assert_match(raw_rewards)
 
 
+def test_compute_rollout_rewards_pairs_responses_and_reports_means():
+    calls = []
+
+    def reward_fn(response, ground_truth):
+        calls.append((response, ground_truth))
+        correct = float(response == ground_truth)
+        return {"reward": correct, "format_reward": 1.0, "answer_reward": correct}
+
+    rewards, metadata = compute_rollout_rewards(
+        reward_fn, ["first", "wrong", "last"], ["first", "second", "last"]
+    )
+
+    assert calls == [("first", "first"), ("wrong", "second"), ("last", "last")]
+    torch.testing.assert_close(rewards, torch.tensor([1.0, 0.0, 1.0]))
+    assert metadata["mean_reward"] == pytest.approx(2 / 3)
+    assert metadata["mean_format_reward"] == 1.0
+    assert metadata["mean_answer_reward"] == pytest.approx(2 / 3)
+
+
+@pytest.mark.parametrize(
+    ("responses", "ground_truths"),
+    [([], []), (["response"], []), ([], ["answer"])],
+)
+def test_compute_rollout_rewards_rejects_empty_or_mismatched_lists(responses, ground_truths):
+    with pytest.raises(ValueError, match="nonempty and have equal length"):
+        compute_rollout_rewards(lambda response, ground_truth: {}, responses, ground_truths)
+
+
 def test_compute_group_normalized_rewards_grpo(numpy_snapshot, advantage_eps):
     raw_rewards = torch.tensor([1.0, 0.0, 0.0, 1.0])
     advantages, _ = compute_group_normalized_rewards(
