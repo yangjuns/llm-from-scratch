@@ -39,6 +39,55 @@ def test_tokenize_prompt_and_output(numpy_snapshot, prompt_strs, output_strs, to
     numpy_snapshot.assert_match(output)
 
 
+def test_tokenize_prompt_and_output_masks_response_and_padding(tokenizer):
+    output = tokenize_prompt_and_output(
+        prompt_strs=["Hello", "This is", ""],
+        output_strs=["world", "", "Hello world"],
+        tokenizer=tokenizer,
+    )
+
+    assert output["input_ids"].tolist() == [[3], [5], [3]]
+    assert output["labels"].tolist() == [[4], [6], [4]]
+    assert output["response_mask"].tolist() == [[True], [False], [True]]
+
+
+def test_tokenize_prompt_and_output_pads_shorter_sequences(tokenizer):
+    output = tokenize_prompt_and_output(
+        prompt_strs=["Hello", "This is"],
+        output_strs=["world", "a test"],
+        tokenizer=tokenizer,
+    )
+
+    assert output["input_ids"].tolist() == [[3, 4, 0], [5, 6, 7]]
+    assert output["labels"].tolist() == [[4, 0, 0], [6, 7, 8]]
+    assert output["response_mask"].tolist() == [[True, False, False], [False, True, True]]
+
+
+def test_tokenize_prompt_and_output_rejects_mismatched_lists(tokenizer):
+    with pytest.raises(ValueError, match="equal length"):
+        tokenize_prompt_and_output(["Hello"], [], tokenizer)
+
+
+def test_tokenize_prompt_and_output_uses_eos_when_padding_is_unset(tokenizer):
+    tokenizer.pad_token = None
+    output = tokenize_prompt_and_output(
+        prompt_strs=["Hello", "This is"],
+        output_strs=["world", "a test"],
+        tokenizer=tokenizer,
+    )
+
+    assert output["labels"].tolist() == [[4, 1, 1], [6, 7, 8]]
+    assert output["response_mask"].tolist() == [[True, False, False], [False, True, True]]
+
+
+def test_tokenize_prompt_and_output_requires_padding_token_for_unequal_lengths(tokenizer):
+    tokenizer.pad_token = None
+    tokenizer.eos_token = None
+
+    with pytest.raises(ValueError, match="pad or EOS"):
+        tokenize_prompt_and_output(["Hello", "This is"], ["world", "a test"], tokenizer)
+
+
 def test_get_response_log_probs(numpy_snapshot, model, input_ids, labels):
     output = get_response_log_probs(
         model=model,
