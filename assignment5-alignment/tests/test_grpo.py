@@ -366,6 +366,31 @@ def test_aggregate_loss_across_microbatch_sequence(numpy_snapshot, policy_log_pr
     numpy_snapshot.assert_match(loss)
 
 
+def test_aggregate_loss_across_microbatch_sequence_weights_sequences_equally_and_masks_gradients():
+    token_losses = torch.tensor([[2.0, 100.0, 100.0], [2.0, 4.0, 6.0]], requires_grad=True)
+    mask = torch.tensor([[True, False, False], [True, True, True]])
+
+    loss = aggregate_loss_across_microbatch(token_losses, mask)
+
+    torch.testing.assert_close(loss, torch.tensor(3.0))
+    loss.backward()
+    torch.testing.assert_close(
+        token_losses.grad, torch.tensor([[0.5, 0.0, 0.0], [1 / 6, 1 / 6, 1 / 6]])
+    )
+
+
+def test_aggregate_loss_across_microbatch_sequence_rejects_empty_response_or_invalid_shape():
+    with pytest.raises(ValueError, match="at least one response token"):
+        aggregate_loss_across_microbatch(torch.ones(2, 2), torch.tensor([[1, 0], [0, 0]]))
+    with pytest.raises(ValueError, match="same shape"):
+        aggregate_loss_across_microbatch(torch.ones(2, 2), torch.ones(2, 1))
+
+
+def test_aggregate_loss_across_microbatch_sequence_rejects_constant_normalization():
+    with pytest.raises(NotImplementedError):
+        aggregate_loss_across_microbatch(torch.ones(1, 1), torch.ones(1, 1), loss_normalization="constant")
+
+
 def test_aggregate_loss_across_microbatch_constant(numpy_snapshot, policy_log_probs, response_mask):
     loss = aggregate_loss_across_microbatch(
         per_token_policy_gradient_loss=policy_log_probs,

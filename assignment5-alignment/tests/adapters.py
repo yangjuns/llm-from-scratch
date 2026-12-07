@@ -9,7 +9,7 @@ from torch.utils.data import Dataset
 from transformers import PreTrainedTokenizerBase
 
 from cs336_alignment.log_probs import get_response_log_probs
-from cs336_alignment.policy_gradient import compute_policy_gradient_loss
+from cs336_alignment.policy_gradient import aggregate_loss_across_microbatch, compute_policy_gradient_loss
 from cs336_alignment.rewards import compute_group_normalized_rewards, compute_rollout_rewards
 from cs336_alignment.tokenization import tokenize_prompt_and_output
 
@@ -245,7 +245,9 @@ def run_aggregate_loss_across_microbatch(
             A scalar containing the average loss. Make sure you can later call
             backward on this loss.
     """
-    raise NotImplementedError
+    return aggregate_loss_across_microbatch(
+        per_token_policy_gradient_loss, mask, loss_normalization, normalization_constant
+    )
 
 
 def run_grpo_train_step(
